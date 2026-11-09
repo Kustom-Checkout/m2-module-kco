@@ -1,5 +1,16 @@
 # Changelog
 
+## 12.5.1 / 2026-12-08
+
+### Breaking changes
+* None
+
+### Features / changes
+* None
+
+### Fixes
+* KUSTOM-130: Fixed "Shipping method does not match" and double shipping fees when Kustom Shipping Assistant (KSS) is turned off while a checkout is open
+
 ## 12.5.0 / 2026-11-25
 
 ### Breaking changes
