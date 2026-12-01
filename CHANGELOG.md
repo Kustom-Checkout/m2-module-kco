@@ -1,5 +1,13 @@
 # Changelog
 
+## 12.6.0 / 2026-12-01
+
+### Breaking changes
+* None
+
+### Features / changes
+* KUSTOM-130: New command `bin/magento kustom:kco:push <kustom_order_id>` runs the push for an order Kustom stopped pushing for, including orders older than 48 hours
+
 ## 12.5.0 / 2026-11-25
 
 ### Breaking changes
