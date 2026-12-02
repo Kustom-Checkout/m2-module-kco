@@ -225,10 +225,8 @@ class PushCommand extends Command
                 'Push CLI: start ' . $kustomOrderId . ' dry-run=' . ($dryRun ? '1' : '0')
                 . ' store=' . ($store === null ? 'unresolved' : $storeCode)
             );
-            $exitCode = $dryRun ? $this->dryRun($kustomOrderId, $output) : $this->push($kustomOrderId, $output);
-            $this->logger->debug('Push CLI: exit code ' . $exitCode);
 
-            return $exitCode;
+            return $dryRun ? $this->dryRun($kustomOrderId, $output) : $this->push($kustomOrderId, $output);
         } finally {
             if ($previousStoreId !== null) {
                 $this->restoreStore($previousStoreId);
@@ -308,7 +306,6 @@ class PushCommand extends Command
                 $this->logSource($resolved);
             } else {
                 $this->logRefused($resolved->getKind(), (string)$resolved->getMessage());
-                $this->logger->debug('Push CLI: ' . $resolved->getKind() . ' increment id -');
                 $this->printLine($output, 'Increment id', '-');
                 $this->printLine($output, 'Outcome', $resolved->getKind());
                 $this->printLine($output, 'Error', (string)$resolved->getMessage());
@@ -320,7 +317,7 @@ class PushCommand extends Command
         $result = $this->pushProcessorFactory->create()->process($kustomOrderId, $source);
 
         $this->logger->debug(
-            'Push CLI: ' . $result->getOutcome() . ' increment id ' . ($result->getIncrementId() ?? '-')
+            'Push CLI: ' . $result->getOutcome() . ' increment=' . ($result->getIncrementId() ?? '-')
         );
         $this->printLine($output, 'Increment id', $result->getIncrementId() ?? '-');
         $this->printLine($output, 'Outcome', $result->getOutcome());
@@ -688,7 +685,7 @@ class PushCommand extends Command
     }
 
     /**
-     * Prints the "Dry run" line and writes the same result to the log
+     * Prints the "Dry run" line (console only: a dry run writes nothing, the log keeps just the start and source lines)
      *
      * @param OutputInterface $output
      * @param string          $text
@@ -696,7 +693,6 @@ class PushCommand extends Command
      */
     private function printDryRun(OutputInterface $output, string $text): void
     {
-        $this->logger->debug('Push CLI: dry-run result ' . $text);
         $this->printLine($output, 'Dry run', $text);
     }
 
@@ -709,12 +705,10 @@ class PushCommand extends Command
     private function logSource(ResolvedSource $resolved): void
     {
         if ($resolved->getKind() === ResolvedSource::KIND_ORDER_MANAGEMENT) {
-            $this->logger->debug(
-                'Push CLI: source ' . self::SOURCE_ORDER_MANAGEMENT . ' om-status=' . (string)$resolved->getOmStatus()
-            );
+            $this->logger->debug('Push CLI: source=order_management om-status=' . (string)$resolved->getOmStatus());
             return;
         }
-        $this->logger->debug('Push CLI: source ' . self::SOURCE_CHECKOUT);
+        $this->logger->debug('Push CLI: source=checkout');
     }
 
     /**

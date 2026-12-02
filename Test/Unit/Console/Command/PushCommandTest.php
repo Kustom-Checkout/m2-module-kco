@@ -59,6 +59,14 @@ class PushCommandTest extends TestCase
      */
     private $pushProcessor;
     /**
+     * @var KcoQuote|MockObject
+     */
+    private $kcoQuote;
+    /**
+     * @var bool
+     */
+    private bool $kcoQuoteMissing = false;
+    /**
      * @var string[]
      */
     private array $logged = [];
@@ -70,6 +78,8 @@ class PushCommandTest extends TestCase
     protected function setUp(): void
     {
         $this->logged = [];
+        $this->kcoQuoteMissing = false;
+        $this->kcoQuote = $this->createMock(KcoQuote::class);
         $this->workflowProvider = $this->createMock(WorkflowProvider::class);
         $this->checkoutOrder = $this->createMock(CheckoutOrder::class);
         $this->sourceResolver = $this->createMock(SourceResolver::class);
@@ -82,7 +92,13 @@ class PushCommandTest extends TestCase
         $magentoOrder->method('getStore')->willReturn($store);
         $this->workflowProvider->method('getMagentoOrder')->willReturn($magentoOrder);
         $this->workflowProvider->method('getMagentoQuote')->willReturn($this->createMock(Quote::class));
-        $this->workflowProvider->method('getKcoQuote')->willReturn($this->createMock(KcoQuote::class));
+        $this->workflowProvider->method('getKcoQuote')->willReturnCallback(function () {
+            if ($this->kcoQuoteMissing) {
+                throw new KlarnaException(new Phrase('no quote'));
+            }
+
+            return $this->kcoQuote;
+        });
 
         $storeManager = $this->createMock(StoreManagerInterface::class);
         $storeManager->method('getStore')->willReturn($store);
@@ -127,8 +143,7 @@ class PushCommandTest extends TestCase
         $this->assertSame(
             [
                 'Push CLI: start kustom-order-1 dry-run=0 store=default',
-                'Push CLI: already_existed increment id 100000001',
-                'Push CLI: exit code 0',
+                'Push CLI: already_existed increment=100000001',
             ],
             $this->logged
         );
@@ -146,10 +161,9 @@ class PushCommandTest extends TestCase
 
         $this->assertSame(1, $this->tester->execute(['kustom_order_id' => self::KUSTOM_ORDER_ID]));
 
-        $this->assertContains('Push CLI: source Checkout', $this->logged);
-        $this->assertContains('Push CLI: create_failed increment id -', $this->logged);
+        $this->assertContains('Push CLI: source=checkout', $this->logged);
+        $this->assertContains('Push CLI: create_failed increment=-', $this->logged);
         $this->assertContains('Push CLI: error create_failed: Quote is not valid', $this->logged);
-        $this->assertContains('Push CLI: exit code 1', $this->logged);
     }
 
     /**
@@ -173,8 +187,6 @@ class PushCommandTest extends TestCase
             [
                 'Push CLI: start kustom-order-1 dry-run=0 store=default',
                 'Push CLI: refused: Order Management status is EXPIRED',
-                'Push CLI: refused increment id -',
-                'Push CLI: exit code 1',
             ],
             $this->logged
         );
@@ -199,14 +211,14 @@ class PushCommandTest extends TestCase
 
         $this->assertSame('Push CLI: start kustom-order-1 dry-run=1 store=default', $this->logged[0]);
         $this->assertContains(
-            'Push CLI: source Order Management (Checkout returned 404) om-status=AUTHORIZED',
+            'Push CLI: source=order_management om-status=AUTHORIZED',
             $this->logged
         );
-        $this->assertStringStartsWith(
-            'Push CLI: dry-run result The push would attempt to create the order from Order Management',
-            $this->logged[2]
+        $this->assertStringContainsString(
+            'Dry run: The push would attempt to create the order from Order Management',
+            $this->tester->getDisplay()
         );
-        $this->assertSame('Push CLI: exit code 0', end($this->logged));
+        $this->assertCount(2, $this->logged, 'A dry run logs only the start and the source');
     }
 
     /**
@@ -317,11 +329,80 @@ class PushCommandTest extends TestCase
         );
 
         $this->assertContains('Push CLI: error: no quote', $this->logged);
-        $this->assertContains(
-            'Push CLI: dry-run result The push would fail: no order can be created.',
-            $this->logged
+        $this->assertStringContainsString(
+            'Dry run: The push would fail: no order can be created.',
+            $this->tester->getDisplay()
         );
-        $this->assertSame('Push CLI: exit code 1', end($this->logged));
+    }
+
+    /**
+     * @covers ::execute
+     * @dataProvider runModeProvider
+     * @param bool $dryRun
+     * @return void
+     */
+    #[DataProvider('runModeProvider')]
+    public function testOrderManagementSourceNotesMissingRecurringTokenForRecurringQuote(bool $dryRun): void
+    {
+        $this->kcoQuote->method('getData')->with('is_recurring')->willReturn(1);
+        $output = $this->executeWithOrderManagementSource($dryRun);
+
+        $this->assertStringContainsString('Note: recurring token not available from Order Management.', $output);
+    }
+
+    /**
+     * @covers ::execute
+     * @dataProvider runModeProvider
+     * @param bool $dryRun
+     * @return void
+     */
+    #[DataProvider('runModeProvider')]
+    public function testOrderManagementSourceHasNoRecurringNoteForNormalQuote(bool $dryRun): void
+    {
+        $this->kcoQuote->method('getData')->with('is_recurring')->willReturn(null);
+        $output = $this->executeWithOrderManagementSource($dryRun);
+
+        $this->assertStringContainsString('Note: checkbox choices not available from Order Management.', $output);
+        $this->assertStringNotContainsString('recurring token', $output);
+    }
+
+    /**
+     * @covers ::execute
+     * @dataProvider runModeProvider
+     * @param bool $dryRun
+     * @return void
+     */
+    #[DataProvider('runModeProvider')]
+    public function testOrderManagementSourceHasNoRecurringNoteWhenQuoteIsMissing(bool $dryRun): void
+    {
+        $this->kcoQuoteMissing = true;
+        $output = $this->executeWithOrderManagementSource($dryRun);
+
+        $this->assertStringContainsString('Source: Order Management (Checkout returned 404)', $output);
+        $this->assertStringNotContainsString('recurring token', $output);
+    }
+
+    /**
+     * @return array<string, array<int, bool>>
+     */
+    public static function runModeProvider(): array
+    {
+        return ['real run' => [false], 'dry run' => [true]];
+    }
+
+    /**
+     * Runs the command for an order that only Order Management can still read
+     *
+     * @param bool $dryRun
+     * @return string The console output
+     */
+    private function executeWithOrderManagementSource(bool $dryRun): string
+    {
+        $this->missingOrder(new ResolvedSource(ResolvedSource::KIND_ORDER_MANAGEMENT, null, 'AUTHORIZED'));
+        $this->pushProcessor->method('process')->willReturn(new PushResult(PushResult::OUTCOME_CREATED, '100000001'));
+        $this->tester->execute(['kustom_order_id' => self::KUSTOM_ORDER_ID, '--dry-run' => $dryRun]);
+
+        return $this->tester->getDisplay();
     }
 
     /**
