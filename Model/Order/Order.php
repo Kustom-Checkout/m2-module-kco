@@ -285,6 +285,32 @@ class Order
     }
 
     /**
+     * Creates the Magento order for a Kustom order whose data is given instead of read from the Checkout API
+     *
+     * The given order is seeded into the Initializer, then the unchanged createMagentoOrder() runs (validation
+     * against the quote, order creation, reservation id), so both paths share one code path.
+     *
+     * @param string     $klarnaOrderId
+     * @param DataObject $source Checkout-shaped order (see Recovery\OmOrderAdapter)
+     * @return MagentoOrderInterface
+     * @throws KlarnaException
+     * @throws CouldNotSaveException
+     * @throws LocalizedException
+     * @throws AlreadyExistsException
+     */
+    public function createMagentoOrderFromSource(string $klarnaOrderId, DataObject $source): MagentoOrderInterface
+    {
+        if ($source->getData('order_id') !== $klarnaOrderId) {
+            throw new KlarnaException(__('The given Kustom order has a different order id.'));
+        }
+
+        $this->workflowProvider->setKlarnaOrderId($klarnaOrderId);
+        $this->initializer->useKlarnaCheckout($source, $this->workflowProvider->getMagentoQuote()->getStore());
+
+        return $this->createMagentoOrder($klarnaOrderId);
+    }
+
+    /**
      * Stores the recurring token of the Kustom order. A failure here must never block the order creation.
      *
      * @param DataObject $klarnaApiOrder
