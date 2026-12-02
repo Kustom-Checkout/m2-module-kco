@@ -341,6 +341,37 @@ class Initializer
     }
 
     /**
+     * Seeds the checkout object and the API instance with an order that was not read from the Checkout API
+     *
+     * Used to create an order from Order Management data once the Checkout API no longer returns it. Only the
+     * cached objects are set: the object never goes through the status check of the API instance nor through the KSS
+     * update, and nothing is written to the session. The reservation id then is the order_id of this object.
+     *
+     * @param DataObject     $checkout Checkout-shaped order
+     * @param StoreInterface $store
+     * @return void
+     * @throws KlarnaException
+     */
+    public function useKlarnaCheckout(DataObject $checkout, StoreInterface $store): void
+    {
+        $orderId = $checkout->getData('order_id');
+        if (!is_string($orderId) || $orderId === '') {
+            throw new KlarnaException(__('The Kustom order has no order id.'));
+        }
+
+        $api = $this->getApiInstance($store);
+        foreach ([$this->klarnaCheckout, $api->getKlarnaOrder()] as $loaded) {
+            $loadedId = $loaded === null ? null : $loaded->getData('order_id');
+            if ($loadedId !== null && $loadedId !== '' && $loadedId !== $orderId) {
+                throw new KlarnaException(__('Another Kustom order is already loaded.'));
+            }
+        }
+
+        $this->klarnaCheckout = $checkout;
+        $api->setKlarnaOrder($checkout);
+    }
+
+    /**
      * Generate update request from kco api
      *
      * @param StoreInterface|null $store
