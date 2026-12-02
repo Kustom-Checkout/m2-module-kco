@@ -123,6 +123,16 @@ class OmOrderAdapterTest extends TestCase
     /**
      * @covers ::toCheckoutOrder
      */
+    public function testAddressWithCountryAndOneOtherKeyIsMapped(): void
+    {
+        $om = $this->omOrder();
+        $om['billing_address'] = ['country' => 'SE', 'postal_code' => '11122'];
+
+        $result = $this->adapter->toCheckoutOrder(new DataObject($om), self::ID, $this->quote('SEK'));
+
+        $this->assertEqualsCanonicalizing(['country' => 'SE', 'postal_code' => '11122'], $result->getData('billing_address'));
+    }
+
     public function testNoShippingOptionOmitsTheKey(): void
     {
         $result = $this->adapter->toCheckoutOrder(new DataObject($this->omOrder()), self::ID, $this->quote('SEK'));
@@ -288,6 +298,20 @@ class OmOrderAdapterTest extends TestCase
                     return $om;
                 },
                 'no billing address'
+            ],
+            'billing address with country only' => [
+                static function (array $om): array {
+                    $om['billing_address'] = ['country' => 'SE'];
+                    return $om;
+                },
+                'no billing address'
+            ],
+            'shipping address with country only' => [
+                static function (array $om): array {
+                    $om['shipping_address'] = ['country' => 'SE', 'attention' => 'x'];
+                    return $om;
+                },
+                'no shipping address'
             ],
             'address with unknown keys only' => [
                 static function (array $om): array {

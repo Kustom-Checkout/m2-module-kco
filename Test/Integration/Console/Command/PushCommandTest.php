@@ -597,6 +597,56 @@ class PushCommandTest extends TestCase
     }
 
     /**
+     * Order Management returns a country-only address: the cart update would skip importing it and the order
+     * would be created from the addresses already on the quote (for a customer: the saved address). The command
+     * must fail instead, for a guest and for a logged-in customer, in a real run and a dry run.
+     *
+     * @param string $case
+     * @param bool $dryRun
+     *
+     * @dataProvider countryOnlyAddressProvider
+     * @magentoAppIsolation enabled
+     * @magentoDbIsolation enabled
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/guest_checkout 1
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @magentoDataFixture Klarna_Base::Test/Integration/_files/fixtures/quote_setup1_single_simple_product.php
+     */
+    #[DataProvider('countryOnlyAddressProvider')]
+    public function testCountryOnlyAddressFromOrderManagementCreatesNoOrder(string $case, bool $dryRun): void
+    {
+        $this->prepareQuote($case);
+        $checkoutResponse = $this->buildCheckoutResponse(self::CART_PHYSICAL);
+        $this->stubOrderManagementSource(
+            $checkoutResponse,
+            ['shipping_address' => ['country' => 'SE'], 'billing_address' => ['country' => 'SE']]
+        );
+        $this->orderManagementMock->expects(static::never())->method('acknowledgeOrder');
+
+        $tester = $this->runCommand($dryRun ? ['--dry-run' => true] : []);
+        $display = $tester->getDisplay();
+
+        static::assertSame(1, $tester->getStatusCode(), $display);
+        static::assertStringContainsString('address', $display);
+        static::assertSame(0, $this->getOrderCount());
+        $this->assertNoPersonalData($display);
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    public static function countryOnlyAddressProvider(): array
+    {
+        $cases = [];
+        foreach (self::customerCaseProvider() as $case => $arguments) {
+            $cases[$case . ', real run'] = [$arguments[0], false];
+            $cases[$case . ', dry run'] = [$arguments[0], true];
+        }
+
+        return $cases;
+    }
+
+    /**
      * A missing order is created from the Checkout API, or from Order Management when the Checkout API answers 404,
      * with the same result: totals, tax, shipping, items, customer, reservation id. The Order Management response is
      * derived from the Checkout one by toOmResponse(), so this does NOT prove value equality with the real API.

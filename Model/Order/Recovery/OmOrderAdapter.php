@@ -194,7 +194,9 @@ class OmOrderAdapter
     private function mapAddress($address, string $label): array
     {
         $mapped = is_array($address) ? $this->copyKeys($address, self::ADDRESS_KEYS) : [];
-        if (!isset($mapped['country']) || $mapped['country'] === '') {
+        // A country-only address is refused too: the cart update skips importing it and the order would be
+        // created from the addresses already on the quote.
+        if (!isset($mapped['country']) || $mapped['country'] === '' || count($mapped) <= 1) {
             throw new KlarnaException(__('The Order Management order has no %1 address.', $label));
         }
 
