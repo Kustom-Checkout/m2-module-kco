@@ -30,6 +30,7 @@ use Magento\Quote\Model\Quote;
 use Magento\Sales\Model\Order;
 use Magento\Store\Api\Data\StoreInterface;
 use Magento\Store\Model\StoreManagerInterface;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 use Symfony\Component\Console\Tester\CommandTester;
@@ -206,6 +207,99 @@ class PushCommandTest extends TestCase
             $this->logged[2]
         );
         $this->assertSame('Push CLI: exit code 0', end($this->logged));
+    }
+
+    /**
+     * @param string $status
+     * @param string $expectedText
+     * @param string $unexpectedText
+     *
+     * @covers ::execute
+     * @dataProvider omMissingOrderDryRunProvider
+     */
+    #[DataProvider('omMissingOrderDryRunProvider')]
+    public function testDryRunOfMissingOrderDescribesStateUpdateByStatus(
+        string $status,
+        string $expectedText,
+        string $unexpectedText
+    ): void {
+        $this->missingOrder(new ResolvedSource(ResolvedSource::KIND_ORDER_MANAGEMENT, null, $status));
+        $this->pushProcessor->expects($this->never())->method('process');
+
+        $this->assertSame(
+            0,
+            $this->tester->execute(['kustom_order_id' => self::KUSTOM_ORDER_ID, '--dry-run' => true])
+        );
+
+        $display = $this->tester->getDisplay();
+        $this->assertStringContainsString('quote validation not checked), then ' . $expectedText, $display);
+        $this->assertStringNotContainsString($unexpectedText, $display);
+        $this->assertStringContainsString('No order data was written.', $display);
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    public static function omMissingOrderDryRunProvider(): array
+    {
+        return [
+            'authorized' => [
+                'AUTHORIZED',
+                'send the merchant references, acknowledge the order. No order data',
+                'cancel the Magento order'
+            ],
+            'captured' => [
+                'CAPTURED',
+                'send the merchant references, acknowledge the order, create the invoice when the order can be '
+                . 'invoiced. No order data',
+                'cancel the Magento order'
+            ],
+            'cancelled' => [
+                'CANCELLED',
+                'cancel the Magento order when it can be cancelled. No order data',
+                'acknowledge'
+            ],
+        ];
+    }
+
+    /**
+     * @covers ::execute
+     */
+    public function testRealRunCutsLongErrorMessageOnConsoleButLogsItFully(): void
+    {
+        $this->missingOrder(new ResolvedSource(ResolvedSource::KIND_CHECKOUT, null, null, null, null, null, null, ''));
+        $message = str_repeat('a', 250) . str_repeat('b', 100);
+        $this->pushProcessor->method('process')->willReturn(
+            new PushResult(PushResult::OUTCOME_CREATE_FAILED, null, new \Exception($message))
+        );
+
+        $this->assertSame(1, $this->tester->execute(['kustom_order_id' => self::KUSTOM_ORDER_ID]));
+
+        $display = $this->tester->getDisplay();
+        $this->assertStringContainsString(
+            'Error: ' . str_repeat('a', 250) . str_repeat('b', 50) . ' ... (cut, full message in var/log/klarna.log)',
+            $display
+        );
+        $this->assertStringNotContainsString(str_repeat('b', 51), $display);
+        $this->assertContains('Push CLI: error create_failed: ' . $message, $this->logged);
+    }
+
+    /**
+     * @covers ::execute
+     */
+    public function testRealRunKeepsShortErrorMessageOnConsole(): void
+    {
+        $this->missingOrder(new ResolvedSource(ResolvedSource::KIND_CHECKOUT, null, null, null, null, null, null, ''));
+        $message = str_repeat('c', 300);
+        $this->pushProcessor->method('process')->willReturn(
+            new PushResult(PushResult::OUTCOME_CREATE_FAILED, null, new \Exception($message))
+        );
+
+        $this->tester->execute(['kustom_order_id' => self::KUSTOM_ORDER_ID]);
+
+        $display = $this->tester->getDisplay();
+        $this->assertStringContainsString('Error: ' . $message, $display);
+        $this->assertStringNotContainsString('(cut', $display);
     }
 
     /**

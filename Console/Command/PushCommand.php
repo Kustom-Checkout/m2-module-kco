@@ -57,6 +57,11 @@ class PushCommand extends Command
     public const RETURN_BUSY = 2;
 
     /**
+     * Longest error message printed on the console; the log holds the full message
+     */
+    private const CONSOLE_MESSAGE_LIMIT = 300;
+
+    /**
      * Data sources of the Kustom order. Order Management is only used when the Checkout API answers 404.
      */
     public const SOURCE_CHECKOUT = 'Checkout';
@@ -322,7 +327,7 @@ class PushCommand extends Command
         $exception = $result->getException();
         if ($exception !== null) {
             $this->logger->debug('Push CLI: error ' . $result->getOutcome() . ': ' . $exception->getMessage());
-            $this->printLine($output, 'Error', $exception->getMessage());
+            $this->printLine($output, 'Error', $this->cutMessage($exception->getMessage()));
         } elseif ($result->getOutcome() === PushResult::OUTCOME_BUSY) {
             $this->printLine($output, 'Error', PushProcessor::BUSY_MESSAGE);
         }
@@ -526,7 +531,8 @@ class PushCommand extends Command
                 $this->printDryRun(
                     $output,
                     'The push would attempt to create the order from Order Management (quote validation not checked), '
-                    . 'update its state and acknowledge it. No order data was written.'
+                    . 'then ' . $this->describeStateUpdate((string)$resolved->getOmStatus(), false, false)
+                    . '. No order data was written.'
                 );
 
                 return Cli::RETURN_SUCCESS;
@@ -565,10 +571,27 @@ class PushCommand extends Command
         $this->printDryRun(
             $output,
             'The Kustom checkout is complete; the push would attempt to create the order (quote validation not '
-            . 'checked), update its state and acknowledge it. No order data was written.'
+            . 'checked), then update its state from the Kustom Order Management status (usually send the merchant '
+            . 'references and acknowledge the order; cancel the Magento order when Kustom reports CANCELLED, '
+            . 'create the invoice when it reports CAPTURED). No order data was written.'
         );
 
         return Cli::RETURN_SUCCESS;
+    }
+
+    /**
+     * Cuts a long error message for the console; the log holds the full message
+     *
+     * @param string $message
+     * @return string
+     */
+    private function cutMessage(string $message): string
+    {
+        if (mb_strlen($message) <= self::CONSOLE_MESSAGE_LIMIT) {
+            return $message;
+        }
+
+        return mb_substr($message, 0, self::CONSOLE_MESSAGE_LIMIT) . ' ... (cut, full message in var/log/klarna.log)';
     }
 
     /**
@@ -620,20 +643,11 @@ class PushCommand extends Command
         }
 
         $this->printLine($output, 'OM status', $status);
-        if ($status === KcoApiInterface::ORDER_STATUS_CANCELLED) {
-            $actions = 'cancel the Magento order when it can be cancelled';
-        } else {
-            $actions = 'send the merchant references';
-            $actions .= $this->workflowProvider->getKlarnaOrder()->getIsAcknowledged()
-                ? ', skip the acknowledge (already acknowledged)'
-                : ', acknowledge the order';
-            if ($magentoOrder->isCanceled()) {
-                $actions .= ', cancel the Kustom order (the Magento order is canceled)';
-            }
-            if ($status === KcoApiInterface::ORDER_STATUS_CAPTURED) {
-                $actions .= ', create the invoice when the order can be invoiced';
-            }
-        }
+        $actions = $this->describeStateUpdate(
+            $status,
+            (bool)$this->workflowProvider->getKlarnaOrder()->getIsAcknowledged(),
+            (bool)$magentoOrder->isCanceled()
+        );
         $this->printDryRun(
             $output,
             'The Magento order exists. The push would create nothing and would ' . $actions
@@ -641,6 +655,36 @@ class PushCommand extends Command
         );
 
         return Cli::RETURN_SUCCESS;
+    }
+
+    /**
+     * Describes what the state update of the push does for an Order Management status
+     *
+     * Mirrors Klarna\Kco\Model\Order\Order::updateOrderState.
+     *
+     * @param string $omStatus
+     * @param bool   $acknowledged
+     * @param bool   $magentoCanceled
+     * @return string
+     */
+    private function describeStateUpdate(string $omStatus, bool $acknowledged, bool $magentoCanceled): string
+    {
+        if ($omStatus === KcoApiInterface::ORDER_STATUS_CANCELLED) {
+            return 'cancel the Magento order when it can be cancelled';
+        }
+
+        $actions = 'send the merchant references';
+        $actions .= $acknowledged
+            ? ', skip the acknowledge (already acknowledged)'
+            : ', acknowledge the order';
+        if ($magentoCanceled) {
+            $actions .= ', cancel the Kustom order (the Magento order is canceled)';
+        }
+        if ($omStatus === KcoApiInterface::ORDER_STATUS_CAPTURED) {
+            $actions .= ', create the invoice when the order can be invoiced';
+        }
+
+        return $actions;
     }
 
     /**

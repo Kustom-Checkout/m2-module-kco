@@ -1125,6 +1125,57 @@ class PushCommandTest extends TestCase
     }
 
     /**
+     * Dry run with the Order Management source describes the state update by the Order Management status
+     *
+     * @param string $case
+     * @param string $status
+     * @param string $expectedText
+     *
+     * @dataProvider omMissingOrderDryRunProvider
+     * @magentoAppIsolation enabled
+     * @magentoDbIsolation enabled
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/guest_checkout 1
+     * @magentoDataFixture Klarna_Base::Test/Integration/_files/fixtures/quote_setup1_single_simple_product.php
+     */
+    #[DataProvider('omMissingOrderDryRunProvider')]
+    public function testDryRunWithTheOrderManagementSourceDescribesStateUpdateByStatus(
+        string $case,
+        string $status,
+        string $expectedText
+    ): void {
+        $this->prepareQuote($case);
+        $this->stubOrderManagementSource($this->getCheckoutResponse(), ['status' => $status]);
+        $this->orderManagementMock->expects(static::never())->method('updateMerchantReferences');
+        $this->orderManagementMock->expects(static::never())->method('acknowledgeOrder');
+        $this->orderManagementMock->expects(static::never())->method('cancelOrder');
+
+        $tester = $this->runCommand(['--dry-run' => true]);
+        $display = $tester->getDisplay();
+
+        static::assertSame(0, $tester->getStatusCode(), $display);
+        static::assertStringContainsString('OM status: ' . $status, $display);
+        static::assertStringContainsString($expectedText, $display);
+        static::assertSame(0, $this->getOrderCount());
+        $this->assertNoKustomOrderRow();
+    }
+
+    /**
+     * @return array<string, array<int, string>>
+     */
+    public static function omMissingOrderDryRunProvider(): array
+    {
+        $cases = [];
+        foreach ([self::CASE_GUEST, self::CASE_CUSTOMER_TYPED_ADDRESS] as $case) {
+            $cases[$case . ', authorized'] = [$case, 'AUTHORIZED', 'then send the merchant references'];
+            $cases[$case . ', captured'] = [$case, 'CAPTURED', 'create the invoice when the order can be invoiced'];
+            $cases[$case . ', cancelled'] = [$case, 'CANCELLED', 'then cancel the Magento order'];
+        }
+
+        return $cases;
+    }
+
+    /**
      * --dry-run of an existing order fails when Order Management cannot be read (the push would fail too)
      *
      * @param string $case
