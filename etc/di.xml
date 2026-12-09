@@ -153,11 +153,25 @@
     <type name="Magento\Sales\Api\OrderRepositoryInterface">
         <plugin name="klarna_kco_order_customer_token" type="Klarna\Kco\Plugin\Sales\OrderRepositoryTokenPlugin"/>
     </type>
+    <type name="Klarna\Kco\Console\Command\PushCommand">
+        <arguments>
+            <argument name="workflowProvider" xsi:type="object">Klarna\Kco\Model\WorkflowProvider\Proxy</argument>
+            <argument name="checkoutOrder" xsi:type="object">Klarna\Kco\Model\Order\Order\Proxy</argument>
+            <argument name="sourceResolver" xsi:type="object">
+                Klarna\Kco\Model\Order\Recovery\SourceResolver\Proxy
+            </argument>
+            <argument name="orderManagementFactory" xsi:type="object">Klarna\Backend\Model\Api\Factory\Proxy</argument>
+            <argument name="logger" xsi:type="object">Klarna\Logger\Api\LoggerInterface\Proxy</argument>
+        </arguments>
+    </type>
     <type name="Magento\Framework\Console\CommandListInterface">
         <arguments>
             <argument name="commands" xsi:type="array">
                 <item name="klarna_kco_recover_recurring_token" xsi:type="object">
                     Klarna\Kco\Console\Command\RecoverRecurringToken
+                </item>
+                <item name="klarna_kco_push" xsi:type="object">
+                    Klarna\Kco\Console\Command\PushCommand
                 </item>
             </argument>
         </arguments>

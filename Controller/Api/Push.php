@@ -15,21 +15,18 @@ use Klarna\Kco\Api\ApiInterface;
 use Klarna\Kco\Model\WorkflowProvider;
 use Klarna\Logger\Api\LoggerInterface;
 use Klarna\Base\Api\ServiceInterface;
-use Klarna\Base\Exception as KlarnaException;
 use Klarna\Logger\Model\Api\Logger;
 use Klarna\Logger\Model\Api\Container;
 use Klarna\Base\Model\Responder\Result;
 use Klarna\Kco\Model\Order\CreationLock;
 use Klarna\Kco\Model\Order\Order as CheckoutOrder;
+use Klarna\Kco\Model\Order\PushProcessor;
+use Klarna\Kco\Model\Order\PushResult;
 use Magento\Framework\App\ObjectManager;
 use Magento\Framework\App\Action\HttpPostActionInterface;
 use Magento\Framework\App\RequestInterface;
-use Magento\Framework\Controller\Result\Json;
 use Magento\Framework\DataObjectFactory;
-use Magento\Framework\Exception\AlreadyExistsException;
-use Magento\Framework\Exception\LocalizedException;
 use Klarna\Base\Controller\CsrfAbstract;
-use Magento\Quote\Model\CartLockedException;
 
 /**
  * API call to notify Magento that the order is now ready to receive order management calls
@@ -43,11 +40,6 @@ class Push extends CsrfAbstract implements HttpPostActionInterface
      * @var LoggerInterface
      */
     private $logger;
-
-    /**
-     * @var CheckoutOrder
-     */
-    private $checkoutOrder;
 
     /**
      * @var Result
@@ -75,9 +67,9 @@ class Push extends CsrfAbstract implements HttpPostActionInterface
     private RequestInterface $request;
 
     /**
-     * @var CreationLock
+     * @var PushProcessor
      */
-    private CreationLock $creationLock;
+    private PushProcessor $pushProcessor;
 
     /**
      * @param LoggerInterface $logger
@@ -89,6 +81,7 @@ class Push extends CsrfAbstract implements HttpPostActionInterface
      * @param WorkflowProvider $workflowProvider
      * @param RequestInterface $request
      * @param CreationLock|null $creationLock
+     * @param PushProcessor|null $pushProcessor
      */
     public function __construct(
         LoggerInterface $logger,
@@ -99,16 +92,26 @@ class Push extends CsrfAbstract implements HttpPostActionInterface
         Container $container,
         WorkflowProvider $workflowProvider,
         RequestInterface $request,
-        ?CreationLock $creationLock = null
+        ?CreationLock $creationLock = null,
+        ?PushProcessor $pushProcessor = null
     ) {
         $this->logger = $logger;
-        $this->checkoutOrder = $checkoutOrder;
         $this->result = $result;
         $this->apiLogger = $apiLogger;
         $this->container = $container;
         $this->workflowProvider = $workflowProvider;
         $this->request = $request;
-        $this->creationLock = $creationLock ?: ObjectManager::getInstance()->get(CreationLock::class);
+        $creationLock = $creationLock ?: ObjectManager::getInstance()->get(CreationLock::class);
+        // Built from our own dependencies, so DI overrides or mocks of them still take effect
+        $this->pushProcessor = $pushProcessor ?: ObjectManager::getInstance()->create(
+            PushProcessor::class,
+            [
+                'logger' => $logger,
+                'checkoutOrder' => $checkoutOrder,
+                'workflowProvider' => $workflowProvider,
+                'creationLock' => $creationLock,
+            ]
+        );
     }
 
     /**
@@ -122,131 +125,45 @@ class Push extends CsrfAbstract implements HttpPostActionInterface
         $this->workflowProvider->setKlarnaOrderId($klarnaOrderId);
         $this->logger->debug('Push: klarna order id: ' . $klarnaOrderId);
 
-        $errorResponse = $this->canCreateOrder() ? $this->createOrder($klarnaOrderId) : null;
-        if ($errorResponse !== null) {
-            return $errorResponse;
+        $pushResult = $this->pushProcessor->process((string)$klarnaOrderId);
+
+        if ($pushResult->isSuccessful()) {
+            $this->container->setIncrementId($pushResult->getIncrementId());
+            $this->container->setService(ServiceInterface::SERVICE_KCO);
+            $this->apiLogger->logCallback($this->container, ApiInterface::ACTIONS['push'], $this->request, []);
+
+            $this->logger->debug('Push: success');
+
+            return $this->result->getJsonResult(200);
         }
 
-        return $this->updateOrderState($klarnaOrderId);
-    }
-
-    /**
-     * @return bool
-     */
-    private function canCreateOrder(): bool
-    {
-        // TODO: We shouldn't need to rely on exception + it can result in false positives, let's eventually add
-        // possibility to figure out existence of these instances by something more simplified
-
-        try {
-            $this->workflowProvider->getMagentoOrder();
-            $this->workflowProvider->getKlarnaOrder();
-
-            return false;
-        } catch (KlarnaException $exception) {
-            return true;
-        }
-    }
-
-    /**
-     * Creating the order. Returns an error response when the push has to stop, null when it can continue.
-     *
-     * @param string $klarnaOrderId
-     *
-     * @return Json|null
-     */
-    private function createOrder(string $klarnaOrderId): ?Json
-    {
-        $this->logger->debug('Push: Attempting to create order by id ' . $klarnaOrderId);
-
-        if (!$this->creationLock->acquire($klarnaOrderId)) {
-            $this->logger->debug('Push: Order creation in progress by concurrent request: ' . $klarnaOrderId);
+        if ($pushResult->getOutcome() === PushResult::OUTCOME_BUSY) {
+            $exception = $pushResult->getException();
 
             return $this->result->getJsonResult(
                 503,
-                ['error' => 'Order creation is in progress. Please try again later.']
+                ['error' => $exception !== null ? $exception->getMessage() : PushProcessor::BUSY_MESSAGE]
             );
         }
 
-        try {
-            if ($this->checkoutOrder->isMagentoOrderExists($klarnaOrderId)) {
-                $this->logger->debug('Push: Order already created by concurrent request: ' . $klarnaOrderId);
-
-                return null;
-            }
-
-            $this->checkoutOrder->createMagentoOrder($klarnaOrderId);
-        } catch (AlreadyExistsException $exception) {
-            $this->logger->debug('Push: Order already exists for this Klarna order id: ' . $klarnaOrderId);
-
-            return null;
-        } catch (CartLockedException $exception) {
-            $this->logger->debug('Push: Retry order ' . $klarnaOrderId . ' - Exception: ' . $exception->getMessage());
-
-            return $this->result->getJsonResult(
-                503,
-                ['error' => $exception->getMessage()]
-            );
-        } catch (LocalizedException $e) {
-            if ($this->checkoutOrder->isMagentoOrderExists($klarnaOrderId)) {
-                $this->logger->debug('Push: Order already created by concurrent request: ' . $klarnaOrderId);
-
-                return null;
-            }
-
-            $this->logger->debug('Push: Order creation failed: ' . $e->getMessage());
-
+        // create_failed, update_failed and any outcome we do not know: safe failure
+        $exception = $pushResult->getException();
+        if ($exception !== null) {
             $this->apiLogger->logCallbackException(
                 $this->container,
                 ApiInterface::ACTIONS['push'],
                 $this->request,
-                $e
-            );
-
-            return $this->result->getJsonResult(
-                500,
-                ['error' => 'Failed to create order']
-            );
-        } finally {
-            $this->creationLock->release($klarnaOrderId);
-        }
-
-        $this->checkoutOrder->sendCustomerMail();
-        $this->logger->debug('Push: Order created successfully by id ' . $klarnaOrderId);
-
-        return null;
-    }
-
-    /**
-     * @param string $klarnaOrderId
-     *
-     * @return Json
-     */
-    private function updateOrderState(string $klarnaOrderId): Json
-    {
-        try {
-            $this->checkoutOrder->updateOrderState($klarnaOrderId);
-        } catch (LocalizedException $e) {
-            $this->apiLogger->logCallbackException(
-                $this->container,
-                ApiInterface::ACTIONS['push'],
-                $this->request,
-                $e
-            );
-
-            return $this->result->getJsonResult(
-                500,
-                ['error' => 'Failed to update order state']
+                $exception
             );
         }
 
-        $magentoOrder = $this->checkoutOrder->getMagentoOrder();
-        $this->container->setIncrementId($magentoOrder->getIncrementId());
-        $this->container->setService(ServiceInterface::SERVICE_KCO);
-        $this->apiLogger->logCallback($this->container, ApiInterface::ACTIONS['push'], $this->request, []);
-
-        $this->logger->debug('Push: success');
-
-        return $this->result->getJsonResult(200);
+        return $this->result->getJsonResult(
+            500,
+            [
+                'error' => $pushResult->getOutcome() === PushResult::OUTCOME_CREATE_FAILED
+                    ? 'Failed to create order'
+                    : 'Failed to update order state'
+            ]
+        );
     }
 }
