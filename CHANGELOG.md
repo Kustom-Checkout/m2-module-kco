@@ -1,12 +1,23 @@
 # Changelog
 
-## 12.6.0 / 2026-12-01
+## 12.6.0 / 2026-12-09
 
 ### Breaking changes
 * None
 
 ### Features / changes
 * KUSTOM-103: New command `bin/magento kustom:kco:push <kustom_order_id>` runs the push for an order Kustom stopped pushing for, including orders older than 48 hours
+
+## 12.5.1 / 2026-12-08
+
+### Breaking changes
+* None
+
+### Features / changes
+* None
+
+### Fixes
+* KUSTOM-130: Fixed "Shipping method does not match" and double shipping fees when Kustom Shipping Assistant (KSS) is turned off while a checkout is open
 
 ## 12.5.0 / 2026-11-25
 
