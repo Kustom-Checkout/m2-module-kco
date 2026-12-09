@@ -202,6 +202,12 @@ class Kasper extends DataObject implements ApiInterface
         $api  = $this->getCheckoutApi();
         $data = $this->getGeneratedUpdateRequest();
 
+        // Kustom keeps properties left out of an update. Without shipping in the iframe the builder sends no
+        // shipping_options, so options and selection of an earlier KSS checkout would stay on the order.
+        if (!array_key_exists('shipping_options', $data)) {
+            $data['shipping_options'] = [];
+        }
+
         $klarnaOrder = $api->updateOrder($checkoutId, $data, $this->getQuote()->getBaseCurrencyCode());
 
         if (is_array($klarnaOrder)) {
