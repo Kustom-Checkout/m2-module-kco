@@ -777,6 +777,13 @@ class Kasper implements BuilderInterface
             ));
         }
 
+        if ($this->checkoutConfiguration->isUseFullCheckout($store)) {
+            $merchant_urls->setUpdateCart($this->url->getDirectUrl(
+                CheckoutUrl::API_ACTION_PREFIX . '/updateCart/id/{checkout.order.id}',
+                $url_params
+            ));
+        }
+
         return $merchant_urls->toArray();
     }
 

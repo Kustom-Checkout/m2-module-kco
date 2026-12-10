@@ -118,6 +118,65 @@ class MutationGuard
     }
 
     /**
+     * Guard for the cart changes Kustom sends to us (update_cart callback, KUSTOM-114)
+     *
+     * Refuses when a Magento order exists, when the validate marker is younger than the window, or when the marker
+     * is older and the Kustom status is not checkout_incomplete. Unlike guardFrontend() it never clears the marker:
+     * validate resets it. Kustom is never asked while there is no marker or the marker is younger than the window.
+     * Reading the Kustom status for an old marker is a deliberate exception to "no GET inside an in-session
+     * callback" (docs callbacks.md, 10 s timeout). It happens only for a marker older than the window and is
+     * fail-closed: an unreadable status or a failed call refuses the change.
+     *
+     * @param string $kustomId
+     * @return void
+     * @throws CheckoutLockedException
+     */
+    public function guardCallback(string $kustomId): void
+    {
+        try {
+            $this->assertCallbackAllowed($kustomId);
+        } catch (CheckoutLockedException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            // fail-open, like the frontend guard
+            $this->logger->error('Mutation guard: callback check failed, request allowed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Check the order and the marker window, the Kustom status only for a marker older than the window
+     *
+     * @param string $kustomId
+     * @return void
+     * @throws CheckoutLockedException
+     */
+    private function assertCallbackAllowed(string $kustomId): void
+    {
+        if ($this->checkoutOrder->isMagentoOrderExists($kustomId)) {
+            $this->logger->info('Mutation guard: callback refused, order exists: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+
+        $quote = $this->loadQuote($kustomId);
+        $validatedAt = $quote !== null ? $quote->getValidatedAt() : null;
+        if ($validatedAt === null) {
+            return;
+        }
+
+        $age = $this->dateTime->gmtTimestamp() - $this->toTimestamp($validatedAt);
+        if ($age < $this->blockWindowSeconds) {
+            $this->logger->info('Mutation guard: callback refused, validated ' . $age . 's ago: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+
+        $status = $this->getKustomStatus($quote, $kustomId);
+        if ($status !== 'checkout_incomplete') {
+            $this->logger->info('Mutation guard: callback refused, checkout status ' . $status . ': ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+    }
+
+    /**
      * Check the order, the marker window and the Kustom status
      *
      * @param string $kustomId
