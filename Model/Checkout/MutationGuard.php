@@ -22,8 +22,9 @@ use Magento\Quote\Api\CartRepositoryInterface;
  * KUSTOM-128: protects the quote between the validate callback and the order creation
  *
  * The controllers which change the quote from the Magento page ask this guard first. A refusal is a
- * CheckoutLockedException, the controller decides how to answer. Any other error inside the guard is logged and
- * ignored (fail-open): the request then continues as it did before the guard existed.
+ * CheckoutLockedException, the controller decides how to answer. Any other error inside the frontend guard is logged
+ * and ignored (fail-open): the request then continues as it did before the guard existed. The callback guard
+ * (update_cart, KUSTOM-114) fails closed instead: refusing is harmless there, Kustom keeps its cart.
  */
 class MutationGuard
 {
@@ -114,6 +115,79 @@ class MutationGuard
         } catch (\Throwable $e) {
             // fail-open: a problem of the guard itself must never turn into an error for the customer
             $this->logger->error('Mutation guard: check failed, request allowed: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * Guard for the cart changes Kustom sends to us (update_cart callback, KUSTOM-114)
+     *
+     * Refuses when a Magento order exists, when the validate marker is younger than the window, or when the marker
+     * is older and the Kustom status is not checkout_incomplete. Unlike guardFrontend() it never clears the marker:
+     * validate resets it. Kustom is never asked while there is no marker or the marker is younger than the window.
+     * Reading the Kustom status for an old marker is a deliberate exception to "no GET inside an in-session
+     * callback" (docs callbacks.md, 10 s timeout). It happens only for a marker older than the window and is
+     * fail-closed: an unreadable status or a failed call refuses the change. Any other error inside the guard
+     * refuses as well (logged at error level): for a callback a refusal is harmless, Kustom keeps its cart.
+     *
+     * @param string $kustomId
+     * @return void
+     * @throws CheckoutLockedException
+     */
+    public function guardCallback(string $kustomId): void
+    {
+        try {
+            $this->assertCallbackAllowed($kustomId);
+        } catch (CheckoutLockedException $e) {
+            throw $e;
+        } catch (\Throwable $e) {
+            // fail-closed, unlike the frontend guard: Kustom keeps its cart and the shopper can change it in the shop
+            $this->logger->error('Mutation guard: callback check failed, request refused: ' . $e->getMessage());
+            throw new CheckoutLockedException(null, $e instanceof \Exception ? $e : null);
+        }
+    }
+
+    /**
+     * Check the order, the Kustom quote row, the marker window and the Kustom status
+     *
+     * The row must exist and be active. The status is only read for a marker older than the window.
+     *
+     * @param string $kustomId
+     * @return void
+     * @throws CheckoutLockedException
+     */
+    private function assertCallbackAllowed(string $kustomId): void
+    {
+        if ($this->checkoutOrder->isMagentoOrderExists($kustomId)) {
+            $this->logger->info('Mutation guard: callback refused, order exists: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+
+        $quote = $this->loadQuote($kustomId);
+        if ($quote === null) {
+            $this->logger->info('Mutation guard: callback refused, no Kustom quote: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+        if ((int) $quote->getIsActive() !== 1) {
+            // The checkout was recreated for the same cart: an old iframe must not change it
+            $this->logger->info('Mutation guard: callback refused, Kustom quote not active: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+
+        $validatedAt = $quote->getValidatedAt();
+        if ($validatedAt === null) {
+            return;
+        }
+
+        $age = $this->dateTime->gmtTimestamp() - $this->toTimestamp($validatedAt);
+        if ($age < $this->blockWindowSeconds) {
+            $this->logger->info('Mutation guard: callback refused, validated ' . $age . 's ago: ' . $kustomId);
+            throw new CheckoutLockedException();
+        }
+
+        $status = $this->getKustomStatus($quote, $kustomId);
+        if ($status !== 'checkout_incomplete') {
+            $this->logger->info('Mutation guard: callback refused, checkout status ' . $status . ': ' . $kustomId);
+            throw new CheckoutLockedException();
         }
     }
 

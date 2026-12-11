@@ -1,5 +1,13 @@
 # Changelog
 
+## 12.7.0 / 2026-12-10
+
+### Breaking changes
+* None
+
+### Features / changes
+* KUSTOM-114: In full checkout, shoppers can now change quantities and remove items (and undo) directly in the Kustom checkout, and the Magento cart follows.
+
 ## 12.6.0 / 2026-12-09
 
 ### Breaking changes

@@ -1,6 +1,6 @@
 <?php
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -36,6 +36,7 @@ interface ApiInterface
         'shipping_method_update' => 'Shipping Method Update (Callback)',
         'validate'               => 'Validate (Callback)',
         'push'                   => 'Push (Callback)',
+        'update_cart'            => 'Update Cart (Callback)',
         'disabled'               => 'Disabled (Callback)'
     ];
 
