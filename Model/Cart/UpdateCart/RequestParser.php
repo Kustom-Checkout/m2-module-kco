@@ -25,7 +25,8 @@ use Magento\Quote\Model\Quote\Item;
  *
  * The lines are the ones the order lines of Kustom are made of: a bundle with a dynamic price is not sent itself,
  * its children are (child SKU, quantity of the bundle: the quantity of a selection goes into the unit price).
- * Everything else is one line per visible item (SKU as reference, cut to 64 characters).
+ * Everything else is one line per visible item (SKU as reference, cut to 64 bytes).
+ * A line which is not in the quote with a reference of 64 bytes or more is refused (it may be a cut SKU).
  *
  * Matching: every visible item expects its lines. An item whose expected lines are all in the request is unchanged.
  * Of the other items, one with a single line gets the quantity of the one request line which has its reference, one
@@ -83,6 +84,13 @@ class RequestParser
         foreach ($remaining as $reference => $qtys) {
             $qty = array_sum($qtys);
             if ($qty > 0) {
+                // A reference of the cut length can be the prefix of a longer SKU (the order lines cut in bytes):
+                // looking it up could add a different product
+                if (strlen((string) $reference) >= self::REFERENCE_MAX_LENGTH) {
+                    throw new UpdateRefusedException(
+                        __("This product can't be added back here. Please add it in the shop.")
+                    );
+                }
                 $changes[] = new ItemChange((string) $reference, $qty);
             }
         }

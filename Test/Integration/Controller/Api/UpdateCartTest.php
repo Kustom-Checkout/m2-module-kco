@@ -11,6 +11,7 @@ namespace Klarna\Kco\Test\Integration\Controller\Api;
 
 use Klarna\Kco\Model\Api\Rest\Service\Checkout as CheckoutApi;
 use Klarna\Kco\Model\Checkout\ValidatedMarker;
+use Klarna\Logger\Model\Api\Logger as ApiLogger;
 use Klarna\AdminSettings\Model\Configurations\Kco\Checkout as CheckoutConfiguration;
 use Magento\Catalog\Api\ProductRepositoryInterface;
 use Magento\Catalog\Model\Product;
@@ -18,6 +19,7 @@ use Magento\Eav\Model\Config as EavConfig;
 use Magento\Eav\Model\ResourceModel\Entity\Attribute\Option\Collection as OptionCollection;
 use Magento\Framework\DataObject;
 use Magento\Framework\App\Request\Http;
+use Magento\Framework\App\ResourceConnection;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\QuoteFactory;
@@ -159,6 +161,7 @@ class UpdateCartTest extends AbstractController
     public function testRemovingTheLastItemAnswers400WithTheRefusalMessage(bool $guest): void
     {
         $this->prepareQuote($guest, [self::SIMPLE => 1]);
+        $this->stubApiLogger();
 
         $this->dispatchUpdateCart('{"order_lines":[]}');
 
@@ -180,6 +183,7 @@ class UpdateCartTest extends AbstractController
     public function testQuantityAboveStockAnswers400(bool $guest): void
     {
         $this->prepareQuote($guest, [self::SIMPLE => 1, self::SIMPLE_TWO => 1]);
+        $this->stubApiLogger();
 
         $this->dispatchUpdateCart($this->body([self::SIMPLE => 1000, self::SIMPLE_TWO => 1]));
 
@@ -222,6 +226,7 @@ class UpdateCartTest extends AbstractController
     public function testUndoOfAnUnknownSkuAnswers400(bool $guest): void
     {
         $this->prepareQuote($guest, [self::SIMPLE => 1]);
+        $this->stubApiLogger();
 
         $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, 'does-not-exist' => 1]));
 
@@ -348,6 +353,75 @@ class UpdateCartTest extends AbstractController
     }
 
     /**
+     * The old row of a recreated checkout is inactive: its callbacks are refused, the cart stays
+     *
+     * @param bool $guest
+     *
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/use_full_checkout 1
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @dataProvider customerTypeProvider
+     */
+    #[DataProvider('customerTypeProvider')]
+    public function testInactiveKustomQuoteRowAnswers400(bool $guest): void
+    {
+        $this->prepareQuote($guest, [self::SIMPLE => 1, self::SIMPLE_TWO => 1]);
+        $connection = $this->_objectManager->get(ResourceConnection::class)->getConnection();
+        $connection->update(
+            $connection->getTableName('klarna_kco_quote'),
+            ['is_active' => 0],
+            ['klarna_checkout_id = ?' => self::KLARNA_ORDER_ID]
+        );
+
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 3, self::SIMPLE_TWO => 1]));
+
+        $this->assertRefusal('The cart could not be updated.');
+        $this->assertSame([self::SIMPLE => 1.0, self::SIMPLE_TWO => 1.0], $this->storedQuantities());
+    }
+
+    /**
+     * A SKU of more than 64 bytes (multibyte) is cut in bytes in the order lines: quantity change and removal still
+     * work, an addition with a reference of 64 bytes is refused and adds nothing
+     *
+     * @param bool $guest
+     *
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/use_full_checkout 1
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @dataProvider customerTypeProvider
+     */
+    #[DataProvider('customerTypeProvider')]
+    public function testUndoWithACutReferenceIsRefusedButTheCutSkuStillWorks(bool $guest): void
+    {
+        $longSku = str_repeat('ä', 33);
+        $reference = substr($longSku, 0, 64);
+        $this->createSimpleProduct($longSku);
+        // A different product whose SKU is exactly the cut reference: an undo must never resolve to it
+        $this->createSimpleProduct($reference);
+        $this->prepareQuote($guest, [self::SIMPLE => 1, $longSku => 1]);
+
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, $reference => 2]));
+        $this->assertSame(200, $this->getResponse()->getHttpResponseCode());
+        $this->assertSame([self::SIMPLE => 1.0, $longSku => 2.0], $this->storedQuantities());
+
+        $this->getResponse()->clearBody()->setHttpResponseCode(200);
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, $reference => 2, str_repeat('z', 64) => 1]));
+        $this->assertRefusal("This product can't be added back here. Please add it in the shop.");
+        $this->assertSame([self::SIMPLE => 1.0, $longSku => 2.0], $this->storedQuantities());
+
+        // Removing the cut-SKU item still works, then its cut reference is an undo: refused, decoy not added
+        $this->getResponse()->clearBody()->setHttpResponseCode(200);
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 1]));
+        $this->assertSame(200, $this->getResponse()->getHttpResponseCode());
+        $this->assertSame([self::SIMPLE => 1.0], $this->storedQuantities());
+
+        $this->getResponse()->clearBody()->setHttpResponseCode(200);
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, $reference => 2]));
+        $this->assertRefusal("This product can't be added back here. Please add it in the shop.");
+        $this->assertSame([self::SIMPLE => 1.0], $this->storedQuantities());
+    }
+
+    /**
      * An unknown Kustom order id is answered with 400
      *
      * @param bool $guest
@@ -424,6 +498,7 @@ class UpdateCartTest extends AbstractController
     public function testUnknownFeeReferenceAnswers400(bool $guest): void
     {
         $this->prepareQuote($guest, [self::SIMPLE => 1]);
+        $this->stubApiLogger();
 
         $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, 'shipping_fee' => 1]));
 
@@ -445,6 +520,7 @@ class UpdateCartTest extends AbstractController
     public function testUndoAboveStockAnswers400WithTheMessageOfMagento(bool $guest): void
     {
         $this->prepareQuote($guest, [self::SIMPLE => 1]);
+        $this->stubApiLogger();
 
         $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, self::SIMPLE_TWO => 101]));
 
@@ -658,6 +734,22 @@ class UpdateCartTest extends AbstractController
     }
 
     /**
+     * A visible, salable simple product with the given SKU
+     *
+     * @param string $sku
+     * @return void
+     */
+    private function createSimpleProduct(string $sku): void
+    {
+        $product = $this->_objectManager->create(Product::class);
+        $product->setTypeId('simple')->setAttributeSetId(4)->setWebsiteIds([1])->setName('Long SKU product')
+            ->setSku($sku)->setPrice(10)->setVisibility(4)->setStatus(1)
+            ->setUrlKey('long-sku-product-' . hash('sha256', $sku))
+            ->setStockData(['use_config_manage_stock' => 1, 'qty' => 100, 'is_qty_decimal' => 0, 'is_in_stock' => 1]);
+        $this->_objectManager->get(ProductRepositoryInterface::class)->save($product);
+    }
+
+    /**
      * @return array
      */
     public static function customerTypeProvider(): array
@@ -666,6 +758,18 @@ class UpdateCartTest extends AbstractController
             'guest' => [true],
             'logged-in customer' => [false],
         ];
+    }
+
+    /**
+     * A refusal inside the transaction of the controller rolls it back. Inside the transaction of the test (database
+     * isolation) that rollback is only nested: Magento then marks the connection as rolled back and refuses the next
+     * write, which is the klarna_logs row of the refusal. These tests are not about that row, so it is not written.
+     *
+     * @return void
+     */
+    private function stubApiLogger(): void
+    {
+        $this->_objectManager->addSharedInstance($this->createStub(ApiLogger::class), ApiLogger::class);
     }
 
     /**

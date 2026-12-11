@@ -315,6 +315,46 @@ class RequestParserTest extends TestCase
         $this->assertSame([], $this->parser->parse($this->body([substr($sku, 0, 64) => 2]), $quote));
     }
 
+    public function testLongSkuQuantityChangeStillWorks(): void
+    {
+        $sku = str_repeat('x', 70);
+        $quote = $this->quote([$sku => 2]);
+
+        $changes = $this->parser->parse($this->body([substr($sku, 0, 64) => 5]), $quote);
+
+        $this->assertCount(1, $changes);
+        $this->assertFalse($changes[0]->isAddition());
+        $this->assertSame(5, $changes[0]->getTargetQty());
+    }
+
+    public function testAdditionWithAReferenceOf63BytesIsAllowed(): void
+    {
+        $quote = $this->quote(['A' => 1]);
+
+        $changes = $this->parser->parse($this->body(['A' => 1, str_repeat('y', 63) => 1]), $quote);
+
+        $this->assertCount(1, $changes);
+        $this->assertTrue($changes[0]->isAddition());
+    }
+
+    public function testAdditionWithAReferenceOf64BytesIsRefused(): void
+    {
+        $quote = $this->quote(['A' => 1]);
+
+        $this->expectException(UpdateRefusedException::class);
+        $this->expectExceptionMessage("This product can't be added back here. Please add it in the shop.");
+        $this->parser->parse($this->body(['A' => 1, str_repeat('y', 64) => 1]), $quote);
+    }
+
+    public function testAdditionWithAMultibyteReferenceOf64BytesIsRefused(): void
+    {
+        $quote = $this->quote(['A' => 1]);
+        $reference = str_repeat('å', 32);
+
+        $this->expectException(UpdateRefusedException::class);
+        $this->parser->parse($this->body(['A' => 1, $reference => 1]), $quote);
+    }
+
     /**
      * @param mixed $body
      *

@@ -171,3 +171,6 @@ Price,Price
 "The cart update request is ambiguous.","The cart update request is ambiguous."
 "The cart update request is not valid.","The cart update request is not valid."
 "The cart could not be updated.","The cart could not be updated."
+"This product can't be added back here. Please add it in the shop.","This product can't be added back here. Please add it in the shop."
+"This change isn't possible here because it changes the subscription. Please change your cart in the shop.","This change isn't possible here because it changes the subscription. Please change your cart in the shop."
+"The checkout changed while the cart was being updated. Please try again.","The checkout changed while the cart was being updated. Please try again."

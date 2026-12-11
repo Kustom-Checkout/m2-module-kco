@@ -17,6 +17,7 @@ use Klarna\Kco\Model\Checkout\MutationGuard;
 use Klarna\Kco\Model\Order\Order as CheckoutOrder;
 use Klarna\Kco\Model\Quote as KustomQuote;
 use Klarna\Logger\Api\LoggerInterface;
+use Magento\Framework\App\ResourceConnection;
 use Magento\Quote\Api\CartRepositoryInterface;
 use Magento\TestFramework\Helper\Bootstrap;
 use PHPUnit\Framework\Attributes\AllowMockObjectsWithoutExpectations;
@@ -305,14 +306,14 @@ class MutationGuardTest extends TestCase
     }
 
     /**
-     * A problem inside the guard allows the callback (fail-open) and is logged as an error
+     * A problem inside the callback guard refuses the callback (fail-closed) and is logged as an error
      *
      * @param bool $guest
      *
      * @dataProvider customerTypeProvider
      */
     #[DataProvider('customerTypeProvider')]
-    public function testCallbackUnexpectedErrorFailsOpenAndIsLogged(bool $guest): void
+    public function testCallbackUnexpectedErrorFailsClosedAndIsLogged(bool $guest): void
     {
         $this->prepareCustomerType($guest);
         $this->setMarker(gmdate('Y-m-d H:i:s', time() - 10));
@@ -320,14 +321,64 @@ class MutationGuardTest extends TestCase
         $order->method('isMagentoOrderExists')->willThrowException(new \RuntimeException('db down'));
         $logger = $this->createMock(LoggerInterface::class);
         $logger->expects($this->once())->method('error')
-            ->with($this->stringStartsWith('Mutation guard: callback check failed, request allowed'));
+            ->with($this->stringStartsWith('Mutation guard: callback check failed, request refused'));
         $this->checkoutApi->expects($this->never())->method('getOrder');
 
+        $this->expectException(CheckoutLockedException::class);
         Bootstrap::getObjectManager()->create(MutationGuard::class, [
             'checkoutOrder' => $order,
             'checkoutApi' => $this->checkoutApi,
             'logger' => $logger,
         ])->guardCallback(self::CHECKOUT_ID);
+    }
+
+    /**
+     * A checkout id without a Kustom quote row is refused by the callback guard
+     *
+     * @param bool $guest
+     *
+     * @dataProvider customerTypeProvider
+     */
+    #[DataProvider('customerTypeProvider')]
+    public function testCallbackRefusedWhenThereIsNoKustomQuoteRow(bool $guest): void
+    {
+        $this->prepareCustomerType($guest);
+        $this->checkoutApi->expects($this->never())->method('getOrder');
+
+        $this->expectException(CheckoutLockedException::class);
+        $this->createGuard()->guardCallback('unknown-checkout-id');
+    }
+
+    /**
+     * The old row of a recreated checkout is inactive: the callback is refused while the new active row has no marker.
+     * The frontend guard is not touched by this check.
+     *
+     * @param bool $guest
+     *
+     * @dataProvider customerTypeProvider
+     */
+    #[DataProvider('customerTypeProvider')]
+    public function testCallbackRefusedForAnInactiveRowWhileTheNewRowIsActiveAndUnmarked(bool $guest): void
+    {
+        // The rows are changed before the repository (which caches by checkout id) loads them
+        $connection = Bootstrap::getObjectManager()->get(ResourceConnection::class)->getConnection();
+        $table = $connection->getTableName('klarna_kco_quote');
+        $quoteId = (int) $connection->fetchOne(
+            $connection->select()->from($table, ['quote_id'])->where('klarna_checkout_id = ?', self::CHECKOUT_ID)
+        );
+        $connection->update($table, ['is_active' => 0], ['klarna_checkout_id = ?' => self::CHECKOUT_ID]);
+        $connection->insert($table, [
+            'klarna_checkout_id' => 'new-checkout-id',
+            'quote_id' => $quoteId,
+            'is_active' => 1
+        ]);
+        $this->prepareCustomerType($guest);
+        $this->checkoutApi->expects($this->never())->method('getOrder');
+
+        $this->createGuard()->guardCallback('new-checkout-id');
+        $this->createGuard()->guardFrontend(self::CHECKOUT_ID);
+        $this->expectException(CheckoutLockedException::class);
+        $this->createGuard()->guardCallback(self::CHECKOUT_ID);
     }
 
     /**

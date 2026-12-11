@@ -58,4 +58,19 @@ class ValidatedMarker
         $quote->setData(QuoteResource::COLUMN_VALIDATED_AT, $value);
         $this->quoteRepository->invalidate($checkoutId);
     }
+
+    /**
+     * KUSTOM-114: locking read of the marker and the active flag straight from the database (no cache)
+     *
+     * Call it inside a transaction: the row stays locked until the transaction ends, so a validate which wants to
+     * write its marker waits for it.
+     *
+     * @param string $checkoutId
+     * @return array{validated_at: string|null, is_active: int}|null null if there is no row
+     * @throws \Magento\Framework\Exception\LocalizedException
+     */
+    public function readForUpdate(string $checkoutId): ?array
+    {
+        return $this->resource->getStateForUpdate($checkoutId);
+    }
 }

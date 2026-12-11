@@ -40,6 +40,35 @@ class Quote extends AbstractDb
     }
 
     /**
+     * KUSTOM-114: locking read (SELECT ... FOR UPDATE) of the marker and the active flag of a Kustom quote row
+     *
+     * Must run inside a transaction to hold the lock until its end. Reads the database, never a cached instance.
+     *
+     * @param string $checkoutId
+     * @return array{validated_at: string|null, is_active: int}|null null if there is no row for the checkout id
+     * @throws \Magento\Framework\Exception\LocalizedException
+     */
+    public function getStateForUpdate(string $checkoutId): ?array
+    {
+        $connection = $this->getConnection();
+        $select = $connection->select()
+            ->from($this->getMainTable(), [self::COLUMN_VALIDATED_AT, 'is_active'])
+            ->where('klarna_checkout_id = ?', $checkoutId)
+            ->forUpdate(true);
+        $row = $connection->fetchRow($select);
+        if (!is_array($row)) {
+            return null;
+        }
+
+        return [
+            self::COLUMN_VALIDATED_AT => $row[self::COLUMN_VALIDATED_AT] !== null
+                ? (string) $row[self::COLUMN_VALIDATED_AT]
+                : null,
+            'is_active' => (int) $row['is_active']
+        ];
+    }
+
+    /**
      * Whole-row saves must never write validated_at on updates (inserts keep NULL)
      *
      * @param AbstractModel $object
