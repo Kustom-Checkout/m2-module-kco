@@ -78,6 +78,31 @@ class UpdateCartTest extends AbstractController
     }
 
     /**
+     * The success log is best-effort: when it fails after the commit, the answer is still 200 and the change stays
+     *
+     * @param bool $guest
+     *
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/use_full_checkout 1
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @dataProvider customerTypeProvider
+     */
+    #[DataProvider('customerTypeProvider')]
+    public function testFailingSuccessLogStillAnswers200AndKeepsTheChange(bool $guest): void
+    {
+        $this->prepareQuote($guest, [self::SIMPLE => 1, self::SIMPLE_TWO => 1]);
+        $apiLogger = $this->createStub(ApiLogger::class);
+        $apiLogger->method('logCallback')->willThrowException(new \RuntimeException('db gone'));
+        $this->_objectManager->addSharedInstance($apiLogger, ApiLogger::class);
+
+        $this->dispatchUpdateCart($this->body([self::SIMPLE => 1, self::SIMPLE_TWO => 3]));
+
+        $this->assertSame(200, $this->getResponse()->getHttpResponseCode());
+        $this->assertOrderLinesSumUpToOrderAmount($this->decodeResponse());
+        $this->assertSame([self::SIMPLE => 1.0, self::SIMPLE_TWO => 3.0], $this->storedQuantities());
+    }
+
+    /**
      * Removal: the missing line is removed, the answer has no line of it
      *
      * @param bool $guest

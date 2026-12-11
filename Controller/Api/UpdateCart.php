@@ -177,13 +177,18 @@ class UpdateCart extends CsrfAbstract implements HttpPostActionInterface
             return $this->getRefusal($e, CartItemUpdater::GENERIC_ERROR_TEXT);
         }
 
-        $this->apiLogger->logCallback(
-            $this->container,
-            ApiInterface::ACTIONS['update_cart'],
-            $this->request,
-            $response
-        );
-        $this->logger->info('UpdateCart: success');
+        // The change is committed: logging is best-effort and must never turn the answer into a failure
+        try {
+            $this->apiLogger->logCallback(
+                $this->container,
+                ApiInterface::ACTIONS['update_cart'],
+                $this->request,
+                $response
+            );
+            $this->logger->info('UpdateCart: success');
+        } catch (\Throwable $e) {
+            $this->logger->error('UpdateCart: logging the success failed: ' . get_class($e));
+        }
 
         return $this->result->getJsonResult(200, $response);
     }

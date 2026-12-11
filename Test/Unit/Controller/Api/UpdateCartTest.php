@@ -286,6 +286,21 @@ class UpdateCartTest extends TestCase
         $this->assertSame(self::GENERIC_TEXT, $this->answer['data']['error_text']);
     }
 
+    public function testFailingSuccessLoggerAfterCommitStillAnswers200WithoutRollback(): void
+    {
+        $order = ['order_amount' => 1];
+        $this->requestParser->method('parse')->willReturn([new ItemChange('A', 2, 10)]);
+        $this->kcoInitializer->method('generatedUpdateRequest')->willReturn($order);
+        $this->apiLogger->method('logCallback')->willThrowException(new \RuntimeException('db gone'));
+        $this->quoteResource->expects($this->once())->method('commit');
+        $this->quoteResource->expects($this->never())->method('rollBack');
+        $this->logger->expects($this->atLeastOnce())->method('error');
+
+        $this->controller->execute();
+
+        $this->assertSame(['code' => 200, 'data' => $order], $this->answer);
+    }
+
     public function testRecurringFlipIsRefusedAndRolledBack(): void
     {
         $resolver = $this->createMock(RecurringResolverInterface::class);
