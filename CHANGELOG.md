@@ -1,5 +1,16 @@
 # Changelog
 
+## 12.6.1 / 2026-12-28
+
+### Breaking changes
+* None
+
+### Features / changes
+* None
+
+### Fixes
+* KUSTOM-107: Fixed the checkout failing for logged-in customers choosing Company when the business ID attribute is not set or has no value
+
 ## 12.6.0 / 2026-12-09
 
 ### Breaking changes

@@ -1,6 +1,6 @@
 <?php
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace Klarna\Kco\Model\Checkout\Company;
 
+use Klarna\Logger\Api\LoggerInterface;
+use Magento\Framework\App\ObjectManager;
 use Magento\Framework\DataObject;
 use Magento\Customer\Api\CustomerRepositoryInterface;
 use Magento\Quote\Api\Data\CartInterface;
@@ -26,16 +28,25 @@ class Update
      * @var CustomerRepositoryInterface
      */
     private CustomerRepositoryInterface $customerRepository;
+    /**
+     * @var LoggerInterface
+     */
+    private LoggerInterface $logger;
 
     /**
      * @param DataProvider $dataProvider
      * @param CustomerRepositoryInterface $customerRepository
+     * @param LoggerInterface|null $logger
      * @codeCoverageIgnore
      */
-    public function __construct(DataProvider $dataProvider, CustomerRepositoryInterface $customerRepository)
-    {
+    public function __construct(
+        DataProvider $dataProvider,
+        CustomerRepositoryInterface $customerRepository,
+        ?LoggerInterface $logger = null
+    ) {
         $this->dataProvider = $dataProvider;
         $this->customerRepository = $customerRepository;
+        $this->logger = $logger ?: ObjectManager::getInstance()->get(LoggerInterface::class);
     }
 
     /**
@@ -60,15 +71,31 @@ class Update
             return;
         }
 
-        $customerId = $quote->getCustomer()->getId();
-        $customer = $this->customerRepository->getById($customerId);
-        $customerCompanyId = $customer->getCustomAttribute($storeCompanyIdAttributeCode)->getValue();
+        // Best effort: a failing write-back must not block the checkout.
+        try {
+            $customer = $this->customerRepository->getById($quote->getCustomer()->getId());
+            $attribute = $customer->getCustomAttribute($storeCompanyIdAttributeCode);
+            $customerCompanyId = $attribute !== null ? (string) $attribute->getValue() : '';
 
-        if (!empty($customerCompanyId) && $customerCompanyId === $klarnaCompanyId) {
-            return;
+            if ($customerCompanyId !== '' && $customerCompanyId === $klarnaCompanyId) {
+                return;
+            }
+
+            $customer->setCustomAttribute($storeCompanyIdAttributeCode, $klarnaCompanyId);
+            if ($customer->getCustomAttribute($storeCompanyIdAttributeCode) === null) {
+                $this->logger->warning(
+                    'Business ID write-back skipped, unknown customer attribute "'
+                    . $storeCompanyIdAttributeCode . '"'
+                );
+                return;
+            }
+            $this->customerRepository->save($customer);
+        } catch (\Exception $e) {
+            // The exception message is not logged: it can contain the organization number.
+            $this->logger->warning(
+                'Business ID write-back to the customer failed for attribute "'
+                . $storeCompanyIdAttributeCode . '" (' . get_class($e) . ')'
+            );
         }
-
-        $customer->setCustomAttribute($storeCompanyIdAttributeCode, $klarnaCompanyId);
-        $this->customerRepository->save($customer);
     }
 }
