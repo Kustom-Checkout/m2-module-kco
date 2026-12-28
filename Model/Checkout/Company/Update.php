@@ -90,8 +90,8 @@ class Update
                 return;
             }
             $this->customerRepository->save($customer);
-        } catch (\Exception $e) {
-            // The exception message is not logged: it can contain the organization number.
+        } catch (\Throwable $e) {
+            // PHP errors (TypeError) take the same non-blocking path. The exception message is not logged: it can contain the organization number.
             $this->logger->warning(
                 'Business ID write-back to the customer failed for attribute "'
                 . $storeCompanyIdAttributeCode . '" (' . get_class($e) . ')'

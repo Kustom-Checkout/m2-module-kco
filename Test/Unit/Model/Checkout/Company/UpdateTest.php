@@ -202,6 +202,28 @@ class UpdateTest extends TestCase
     }
 
     /**
+     * PHP errors (e.g. a TypeError from a custom attribute) must also stay on the non-blocking path.
+     *
+     * @covers ::updateCustomerBusinessIdFromRequest
+     */
+    public function testPhpErrorDuringWriteBackIsLoggedAndDoesNotThrow(): void
+    {
+        $repository = $this->createStub(CustomerRepositoryInterface::class);
+        $logger = $this->createMock(LoggerInterface::class);
+        $this->prepare('556677-8899', 'company_id', false, null, $repository, $logger);
+        $repository->method('getById')->willThrowException(new \TypeError('secret-556677-8899'));
+        $logger->expects(static::once())->method('warning')->with(
+            static::logicalAnd(
+                static::stringContains('company_id'),
+                static::stringContains(\TypeError::class),
+                static::logicalNot(static::stringContains('secret-556677-8899'))
+            )
+        );
+
+        $this->model->updateCustomerBusinessIdFromRequest($this->request('556677-8899'), $this->quote);
+    }
+
+    /**
      * Doubles without expectations are stubs; pass mocks only where the test sets expects().
      *
      * @param string $requestCompanyId
