@@ -250,6 +250,78 @@ class ConfirmationTest extends AbstractController
     }
 
     /**
+     * An organization order is saved as B2B even when the B2B setting is off
+     *
+     * @magentoAppArea frontend
+     * @magentoAppIsolation enabled
+     * @magentoDbIsolation enabled
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/enable_b2b 0
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @magentoDataFixture Klarna_Base::Test/Integration/_files/fixtures/quote_setup1_single_simple_product.php
+     */
+    public function testExecuteShouldSaveAnOrganizationOrderAsB2b(): void
+    {
+        $klarnaOrderId = '123456-1234-1234-1234-1234567890';
+        $address = [
+            'city' => 'City',
+            'country' => 'US',
+            'email' => 'customer@example.com',
+            'family_name' => 'Lastname',
+            'given_name' => 'Firstname',
+            'phone' => '040123456',
+            'postal_code' => '12345',
+            'street_address' => 'Street',
+            'region' => 'California',
+        ];
+        $this->checkoutMock->method('getOrder')
+            ->willReturn([
+                'order_id' => $klarnaOrderId,
+                'is_successful' => true,
+                'status' => 'checkout_complete',
+                'customer' => ['type' => 'organization'],
+                'billing_address' => $address,
+                'shipping_address' => $address,
+                'order_lines' => [
+                    [
+                        'image_url' => '',
+                        'name' => 'Simple Product',
+                        'product_url' => 'http://localhost/index.php/simple-product.html',
+                        'quantity' => 1,
+                        'reference' => 'simple',
+                        'tax_rate' => 0,
+                        'total_amount' => 1000,
+                        'total_discount_amount' => 0,
+                        'total_tax_amount' => 0,
+                        'type' => 'physical',
+                        'unit_price' => 1000,
+                    ]
+                ],
+                'selected_shipping_option' => [
+                    'id' => 'flatrate_flatrate',
+                    'price' => 500,
+                    'tax_amount' => 0,
+                    'tax_rate' => 0,
+                ],
+                'order_amount' => 1500,
+            ]);
+
+        $this->getRequest()->setMethod(Http::METHOD_GET);
+        $this->dispatch('checkout/klarna/confirmation/id/' . $klarnaOrderId);
+        $this->assertRedirect($this->stringContains('checkout/klarna/success'));
+
+        $this->assertOrderData(
+            $klarnaOrderId,
+            [
+                'klarna_order_id' => $klarnaOrderId,
+                'is_b2b' => '1',
+            ],
+            ['increment_id' => '100000001'],
+            []
+        );
+    }
+
+    /**
      * @magentoAppIsolation enabled
      * @magentoDbIsolation enabled
      * @magentoConfigFixture current_store payment/klarna_kco/active 1
