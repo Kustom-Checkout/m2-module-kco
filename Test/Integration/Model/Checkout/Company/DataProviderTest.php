@@ -1,7 +1,7 @@
 <?php
 
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -16,6 +16,7 @@ use Magento\Framework\DataObjectFactory;
 use Magento\Framework\ObjectManagerInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Magento\TestFramework\Helper\Bootstrap;
+use PHPUnit\Framework\Attributes\DataProvider as DataProviderAttribute;
 use PHPUnit\Framework\TestCase;
 
 class DataProviderTest extends TestCase
@@ -72,6 +73,55 @@ class DataProviderTest extends TestCase
         $store = $this->storeManager->getStore();
         $value = $this->dataProvider->getStoreCompanyIdAttributeCode($store);
         $this->assertEquals($expectedValue, $value);
+    }
+
+    /**
+     * @return array
+     */
+    public static function notConfiguredValueProvider(): array
+    {
+        return [
+            'select placeholder zero' => ['0'],
+            'whitespace only' => [' '],
+            'empty string' => [''],
+            'zero with whitespace' => [' 0 '],
+        ];
+    }
+
+    /**
+     * KUSTOM-107: the admin placeholder "0" and blank values mean "not configured".
+     *
+     * @magentoAppIsolation enabled
+     * @dataProvider notConfiguredValueProvider
+     * @param string $configured
+     */
+    #[DataProviderAttribute('notConfiguredValueProvider')]
+    public function testGetStoreCompanyIdAttributeCodeShouldReturnEmptyStringForNotConfiguredValues(
+        string $configured
+    ): void {
+        $store = $this->storeManager->getStore();
+        $this->objectManager->get(\Magento\Framework\App\Config\MutableScopeConfigInterface::class)->setValue(
+            'checkout/klarna_kco/business_id_attribute',
+            $configured,
+            \Magento\Store\Model\ScopeInterface::SCOPE_STORES,
+            $store->getCode()
+        );
+        $this->assertSame('', $this->dataProvider->getStoreCompanyIdAttributeCode($store));
+    }
+
+    /**
+     * @magentoAppIsolation enabled
+     */
+    public function testGetStoreCompanyIdAttributeCodeShouldTrimTheConfiguredValue(): void
+    {
+        $store = $this->storeManager->getStore();
+        $this->objectManager->get(\Magento\Framework\App\Config\MutableScopeConfigInterface::class)->setValue(
+            'checkout/klarna_kco/business_id_attribute',
+            ' test ',
+            \Magento\Store\Model\ScopeInterface::SCOPE_STORES,
+            $store->getCode()
+        );
+        $this->assertSame('test', $this->dataProvider->getStoreCompanyIdAttributeCode($store));
     }
 
     /**

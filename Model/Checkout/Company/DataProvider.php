@@ -1,6 +1,6 @@
 <?php
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -37,16 +37,20 @@ class DataProvider
     /**
      * Getting back the store company ID attribute code
      *
+     * The admin placeholder "Select" is stored as '0', which means "not configured" like an empty value.
+     *
      * @param StoreInterface $store
      * @return string
      */
     public function getStoreCompanyIdAttributeCode(StoreInterface $store): string
     {
-        return (string) $this->scopeConfig->getValue(
+        $code = trim((string) $this->scopeConfig->getValue(
             'checkout/' . PaymentKco::METHOD_CODE . '/business_id_attribute',
             ScopeInterface::SCOPE_STORES,
             $store
-        );
+        ));
+
+        return $code === '0' ? '' : $code;
     }
 
     /**
