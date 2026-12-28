@@ -29,6 +29,7 @@ use Magento\Checkout\Model\Type\Onepage;
 use Magento\Customer\Api\AddressRepositoryInterface;
 use Magento\Customer\Api\Data\AddressInterfaceFactory;
 use Magento\Customer\Api\Data\GroupInterface;
+use Magento\Framework\App\Config\MutableScopeConfigInterface;
 use Magento\Framework\App\State as AppState;
 use Magento\Framework\Config\ScopeInterface as ConfigScopeInterface;
 use Magento\Framework\Event\ConfigInterface as EventConfigInterface;
@@ -45,6 +46,7 @@ use Magento\Sales\Api\OrderRepositoryInterface;
 use Magento\Quote\Model\Quote;
 use Magento\Quote\Model\ResourceModel\Quote as QuoteResource;
 use Magento\Sales\Model\ResourceModel\Order\CollectionFactory as OrderCollectionFactory;
+use Magento\Store\Model\ScopeInterface;
 use Magento\Store\Model\StoreManagerInterface;
 use Magento\TestFramework\Helper\Bootstrap;
 use Magento\TestFramework\Quote\Model\GetQuoteByReservedOrderId;
@@ -1131,6 +1133,68 @@ class PushCommandTest extends TestCase
         static::assertStringContainsString('Outcome: create_failed', $display);
         static::assertSame(0, $this->getOrderCount());
         $this->assertNoKustomOrderRow();
+    }
+
+    /**
+     * The B2B flag of an order created from Order Management follows its customer type. The B2B setting is set to
+     * the opposite of the expected flag, so the setting cannot decide the result
+     *
+     * @param string $case
+     * @param string $customerType
+     * @param bool $expected
+     *
+     * @dataProvider orderManagementCustomerTypeProvider
+     * @magentoAppIsolation enabled
+     * @magentoDbIsolation enabled
+     * @magentoConfigFixture current_store payment/klarna_kco/active 1
+     * @magentoConfigFixture current_store checkout/klarna_kco/guest_checkout 1
+     * @magentoConfigFixture current_store general/region/state_required ''
+     * @magentoDataFixture Klarna_Base::Test/Integration/_files/fixtures/quote_setup1_single_simple_product.php
+     */
+    #[DataProvider('orderManagementCustomerTypeProvider')]
+    public function testOrderManagementOrderStoresTheB2bFlagFromTheCustomerType(
+        string $case,
+        string $customerType,
+        bool $expected
+    ): void {
+        $this->prepareQuote($case);
+        $objectManager = Bootstrap::getObjectManager();
+        $objectManager->get(MutableScopeConfigInterface::class)->setValue(
+            'checkout/klarna_kco/enable_b2b',
+            $expected ? '0' : '1',
+            ScopeInterface::SCOPE_STORE,
+            $objectManager->get(StoreManagerInterface::class)->getStore()->getCode()
+        );
+        $response = $this->getCheckoutResponse();
+        $response['customer'] = ['type' => $customerType];
+        $this->stubOrderManagementSource($response);
+
+        $tester = $this->runCommand();
+        $display = $tester->getDisplay();
+
+        static::assertSame(0, $tester->getStatusCode(), $display);
+        static::assertStringContainsString('Source: Order Management', $display);
+        static::assertStringContainsString('Outcome: created', $display);
+        static::assertSame(
+            $expected,
+            $objectManager->get(KlarnaOrderRepositoryInterface::class)
+                ->getByKlarnaOrderId(self::KUSTOM_ORDER_ID)
+                ->isB2b()
+        );
+    }
+
+    /**
+     * @return array<string, array<int, mixed>>
+     */
+    public static function orderManagementCustomerTypeProvider(): array
+    {
+        $result = [];
+        foreach (self::customerCaseProvider() as $name => [$case]) {
+            $result[$name . ', person'] = [$case, 'person', false];
+            $result[$name . ', organization'] = [$case, 'organization', true];
+        }
+
+        return $result;
     }
 
     /**

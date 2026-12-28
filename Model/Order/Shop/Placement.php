@@ -1,6 +1,6 @@
 <?php
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -13,7 +13,6 @@ use Klarna\Base\Api\OrderInterface;
 use Klarna\Base\Api\OrderRepositoryInterface;
 use Klarna\AdminSettings\Model\Configurations\Api;
 use Klarna\Kco\Api\QuoteInterface;
-use Klarna\AdminSettings\Model\Configurations\Kco\Checkout;
 use Magento\Quote\Api\Data\CartInterface;
 use Magento\Quote\Api\CartManagementInterface;
 use Magento\Sales\Api\OrderRepositoryInterface as MagentoOrderRepositoryInterface;
@@ -37,10 +36,6 @@ class Placement
      */
     private MagentoOrderRepositoryInterface $magentoOrderRepository;
     /**
-     * @var Checkout
-     */
-    private Checkout $checkoutConfiguration;
-    /**
      * @var Api
      */
     private Api $apiConfiguration;
@@ -49,7 +44,6 @@ class Placement
      * @param CartManagementInterface $cartManagement
      * @param OrderRepositoryInterface $klarnaOrderRepository
      * @param MagentoOrderRepositoryInterface $magentoOrderRepository
-     * @param Checkout $checkoutConfiguration
      * @param Api $apiConfiguration
      * @codeCoverageIgnore
      */
@@ -57,13 +51,11 @@ class Placement
         CartManagementInterface $cartManagement,
         OrderRepositoryInterface $klarnaOrderRepository,
         MagentoOrderRepositoryInterface $magentoOrderRepository,
-        Checkout $checkoutConfiguration,
         Api $apiConfiguration
     ) {
         $this->cartManagement = $cartManagement;
         $this->klarnaOrderRepository = $klarnaOrderRepository;
         $this->magentoOrderRepository = $magentoOrderRepository;
-        $this->checkoutConfiguration = $checkoutConfiguration;
         $this->apiConfiguration = $apiConfiguration;
     }
 
@@ -90,7 +82,6 @@ class Placement
                 $quote->getStore()->getCurrentCurrency()->getCode()
             )
         );
-        $klarnaOrder->setIsB2b($this->checkoutConfiguration->isB2bEnabled($quote->getStore()));
 
         $this->klarnaOrderRepository->save($klarnaOrder);
         return $this->magentoOrderRepository->get($magentoOrderId);

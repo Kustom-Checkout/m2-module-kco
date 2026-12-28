@@ -459,7 +459,7 @@ class Kasper implements BuilderInterface
     {
         $store = $quote->getStore();
         $customerData = [];
-        if (!$quote->getCustomerIsGuest()) {
+        if (!$quote->getCustomerIsGuest() && $this->checkoutConfiguration->isB2bEnabled($store)) {
             $customer = $quote->getCustomer();
             if ($this->b2b->isB2bCustomer($customer->getId(), $store)) {
                 $customerData['type'] = 'organization';
@@ -578,9 +578,9 @@ class Kasper implements BuilderInterface
         $options['title_mandatory'] = $this->mandatoryFieldsConfiguration->isTitleMandatory($store);
 
         $options['shipping_in_iframe'] = $this->shippingOptionsConfiguration->isShippingInIframe($store);
-        if ($this->checkoutConfiguration->isB2bEnabled($store)) {
-            $options['allowed_customer_types'] = ['person', 'organization'];
-        }
+        $options['allowed_customer_types'] = $this->checkoutConfiguration->isB2bEnabled($store)
+            ? ['person', 'organization']
+            : ['person'];
 
         if ($this->shippingOptionsConfiguration->isTmsConfigurationOverrideDisabled($store)) {
             $options['tms_configuration_override'] = ['disabled' => true];

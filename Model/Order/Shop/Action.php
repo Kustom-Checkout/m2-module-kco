@@ -1,6 +1,6 @@
 <?php
 /**
- * Copyright © Klarna Bank AB (publ)
+ * Copyright © Kustom AB
  *
  * For the full copyright and license information, please view the NOTICE
  * and LICENSE files that were distributed with this source code.
@@ -81,6 +81,8 @@ class Action
     ): Order {
         $this->validator->checkIfPlaceable($magentoQuote);
 
+        // The B2B flag follows who bought (customer type of the Kustom order), not the store setting
+        $klarnaOrder->setIsB2b($klarnaResponse->getData('customer/type') === 'organization');
         $order = $this->placement->placeOrder($magentoQuote, $klarnaQuote, $klarnaOrder);
 
         $this->dispatcher->dispatchMerchantCheckboxMethod(
