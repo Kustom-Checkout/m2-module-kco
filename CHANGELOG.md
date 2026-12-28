@@ -10,6 +10,7 @@
 
 ### Fixes
 * KUSTOM-48: Fixed personal orders being saved as B2B orders when B2B is enabled; the flag now follows the customer type of the Kustom order
+* KUSTOM-48: Fixed business checkout still being offered when B2B mode is disabled, including open checkouts and logged-in customers with company details
 
 ## 12.6.0 / 2026-12-09
 
